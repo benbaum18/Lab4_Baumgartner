@@ -1,0 +1,93 @@
+//STAGE1: Obtain Sattelite Images
+//Step 1: PLATFORM ACCESS
+CONNECT to "USGS EarthExplorer" (https://earthexplorer.usgs.gov/) //website to gain landsat ACCESS
+AUTHENTICATE User_Credentials // USGS account required
+
+//Step 2: Define Area of study (Iringole Kavu)
+// Location is Perumbavoor, Kunnathunadu Taluk, Ernakulam, Kerala
+SET Search_Area = COORDINATES(10.1416° N, 76.4789° E) 
+SET Buffer_Zone = "5km" // Ensure full grove area
+
+// Step 3: Determine temporal area of study (November of each year)
+// Annual window of "November 01" TO "November 14" (Post monsoon seasons)
+FOR EACH year IN study_period:
+SET search_start TO (year + "-11-01")
+SET search_end TO (year + "-11-14") //sets interval for the post monsoon seasons
+SET Start_Date = "2013-11-01" 
+SET End_Date = "2023-11-14"
+
+//Step4: Determine sensor data (NIR Bands)
+NAVIGATE to "Data Sets" -> "Landsat"
+SELECT "Landsat Collection 2 Level-1"
+CHOOSE "Landsat 8-9 OLI/TIRS" //Access to NIR needed for NDVI
+
+// Step 5: Navigate image quality (cloud cover and other instances of noise)
+NAVIGATE to "Additional Criteria"
+SET Max_Land_Cloud_Cover = "< 10%" // Cloud can interfere with image quality
+SET Image_Quality = "9" //9 is highest score for image quality for Landsat 8
+
+//Step 6:Get images with parameters
+CLICK "Results"
+GENERATE List_of_Available_Scenes
+FOR EACH Scene IN List_of_Available_Scenes:
+IF Cloud_Cover_Over_Perumbavoor == "Minimal":
+SELECT "Product Options"
+DOWNLOAD "Landsat Collection 2 Level-1 Product Bundle" (approx. 1GB) [8, 10]
+ELSE:
+REJECT Scene // Skip images blocked by clouds
+END IF
+END FOR
+PRINT "Download Complete for Iringole Kavu Archive (2013-2023)"
+//End of Stage 1
+
+//Stage 2: NDVI maps inside ArcGIS Pro
+
+// Step 1: Rescale 16-bit integers to Top of Atmosphere (TOA)
+FOR EACH Downloaded Landsat8 image:
+APPLY Radiometric_Coefficients FROM Metadata_File
+// Step 2: Execute ArcGIS Pro NDVI Raster Function
+CALCULATE NDVI = (Band_5 - Band_4) / (Band_5 + Band_4)
+SET Scientific_Output = TRUE (Ensures float range -1.0 to 1.0)
+// Step 3: Focus on Iringole Kavu Vector Boundary
+CLIP NDVI_Raster TO Vector_Boundary
+// Step 4: Visualization for issues facing Iringole Kavu compared to healthy areas
+APPLY Symbology: "Condition Number" Color Ramp (Green-to-Red)
+IDENTIFY Core_Zone WHERE NDVI > 0.80 (Evergreen Primary Forest)
+IDENTIFY Degraded_Zone WHERE NDVI < 0.40 (Invasive Species/Fragmentation)
+SAVE GeoTIFF AS "Iringole_NDVI_[Year].tif" //Shows difference of each Year
+// Step 5: Create Deliverable maps that are formated
+RENDER Multi-Temporal Layout for Spatial Transformation Analysis
+ADD North_Arrow, Metric_Scale_Bar, and Metadata_Legend
+EXPORT PNG_Series at 300 DPI for Research Reporting
+
+//Stage 3: Create Chart for NDVI maps
+
+//Step 1: Upload Data
+LOAD NDVI_Annual_Series (Annual Window: Nov 01–14, 2013–2023)
+LOAD Vector_Boundary "Iringole_Kavu_Evergreen_Core.shp"
+VERIFY Coordinate_Reference_System = "UTM Zone 43N"
+//Step 2:  CREATE Results_Table [Year, Mean_NDVI, Std_Deviation]
+FOR EACH Raster IN NDVI_Annual_Series:
+SET Year_Label = EXTRACT_YEAR(Raster)
+CALCULATE Mean_Val = Zonal_Mean(Raster, Vector_Boundary)
+CALCULATE SD_Val = Zonal_StdDev(Raster, Vector_Boundary)
+APPEND [Year_Label, Mean_Val, SD_Val] TO Results_Table
+// Step 3: Trend Analysis
+COMPUTE Linear_Regression(Results_Table)
+IDENTIFY Slope_Coefficient
+IDENTIFY R_Squared_Value
+// Step 4: Design Chart
+INITIALIZE Line_Plot
+SET X_AXIS = "Year (November Window)"
+SET Y_AXIS = "Mean NDVI Value (-1.0 to 1.0)"
+SET Y_LIMITS = [0.0, 1.0]
+//Step 5: Plot Chart
+PLOT Mean_Val AS Primary_Line_Markers
+ADD Error_Bars USING SD_Val
+DRAW Regression_Trend_Line
+//Step 5:Clean chart up for presenting
+ADD Title: "Decadal Vegetation Health Trend — Iringole Kavu (2013-2023)"
+ADD Subtitle: "Post-Monsoon Peak Biomass Window: November 01–14"
+ADD Footnote: "Source: Landsat 8 OLI; Resolution: 30m; Scientific Output Range"
+EXPORT Plot AS PNG (300 DPI)
+EXPORT Data_Report AS "Iringole_NDVI_Trend_Analysis.csv"
